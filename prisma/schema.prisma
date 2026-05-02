@@ -1,0 +1,61 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  EDITOR
+  VIEWER
+}
+
+model User {
+  id           String     @id @default(cuid())
+  email        String     @unique
+  passwordHash String
+  role         Role       @default(VIEWER)
+  createdAt    DateTime   @default(now())
+
+  articles     Article[]
+  revisions    Revision[]
+}
+
+model Article {
+  id           String                   @id @default(cuid())
+  title        String
+  content      String
+  searchVector Unsupported("tsvector")?
+  authorId     String
+  createdAt    DateTime                 @default(now())
+  updatedAt    DateTime                 @updatedAt
+
+  author    User       @relation(fields: [authorId], references: [id])
+  tags      Tag[]
+  revisions Revision[]
+
+  @@index([authorId])
+}
+
+model Tag {
+  id       String    @id @default(cuid())
+  name     String    @unique
+  articles Article[]
+}
+
+model Revision {
+  id          String   @id @default(cuid())
+  articleId   String
+  content     String
+  diff        String
+  createdById String
+  createdAt   DateTime @default(now())
+
+  article     Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  createdBy   User    @relation(fields: [createdById], references: [id])
+
+  @@index([articleId])
+}

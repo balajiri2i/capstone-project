@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: teamwiki-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: teamwiki
+      POSTGRES_PASSWORD: teamwiki_dev
+      POSTGRES_DB: teamwiki
+    ports:
+      - "5432:5432"
+    volumes:
+      - teamwiki_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U teamwiki -d teamwiki"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  teamwiki_postgres_data:
