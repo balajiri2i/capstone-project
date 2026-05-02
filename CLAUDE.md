@@ -1,0 +1,148 @@
+# TeamWiki
+
+## Project Description
+
+TeamWiki is an internal knowledge-management platform for teams. It provides collaborative article authoring with version history, tag-based organization, role-based access control, and full-text search. Articles are authored in Markdown and stored with full revision trails so teams can track and diff changes over time.
+
+---
+
+## Architecture Overview
+
+```
+teamwiki/
+├── app/                        # Next.js 15 App Router
+│   ├── (auth)/                 # Auth route group (login, register)
+│   ├── (wiki)/                 # Wiki route group (articles, tags, search)
+│   ├── api/                    # Route handlers
+│   │   ├── articles/
+│   │   ├── tags/
+│   │   └── auth/
+│   └── layout.tsx
+├── components/                 # Shared UI components
+│   ├── ui/                     # Primitives (Button, Input, Badge…)
+│   └── wiki/                   # Domain components (ArticleCard, RevisionDiff…)
+├── lib/                        # Shared utilities and singletons
+│   ├── prisma.ts               # Prisma client singleton
+│   ├── auth.ts                 # Auth helpers / session logic
+│   └── search.ts               # Full-text search helpers
+├── prisma/
+│   ├── schema.prisma           # Data model
+│   └── migrations/
+├── types/                      # Shared TypeScript types / Zod schemas
+└── __tests__/                  # Jest + React Testing Library tests
+```
+
+### Data Model (Prisma / PostgreSQL)
+
+| Model    | Key fields                                              |
+|----------|---------------------------------------------------------|
+| User     | id, email, role (ADMIN \| EDITOR \| VIEWER), createdAt  |
+| Article  | id, title, content, authorId, createdAt, updatedAt      |
+| Tag      | id, name (unique)                                       |
+| Revision | id, articleId, content, diff, createdById, createdAt    |
+
+Relations:
+- `Article ↔ Tag` — many-to-many via implicit join table
+- `Article → Revision` — one-to-many (append-only log)
+- `User → Article` — one-to-many (author)
+
+Full-text search is backed by a PostgreSQL `tsvector` column on `Article` with a GIN index, updated via a trigger.
+
+### API Routes
+
+| Method | Path                          | Description                    |
+|--------|-------------------------------|--------------------------------|
+| GET    | /api/articles                 | List / search articles         |
+| POST   | /api/articles                 | Create article (EDITOR+)       |
+| GET    | /api/articles/:id             | Get article                    |
+| PUT    | /api/articles/:id             | Update article (EDITOR+)       |
+| DELETE | /api/articles/:id             | Delete article (ADMIN only)    |
+| GET    | /api/articles/:id/revisions   | List revision history          |
+| GET    | /api/tags                     | List all tags                  |
+| POST   | /api/tags                     | Create tag (EDITOR+)           |
+| DELETE | /api/tags/:id                 | Delete tag (ADMIN only)        |
+| POST   | /api/auth/register            | Register                       |
+| POST   | /api/auth/login               | Login (returns JWT)            |
+
+---
+
+## Coding Conventions
+
+### Naming
+
+| Thing              | Convention              | Example                        |
+|--------------------|-------------------------|--------------------------------|
+| Files/directories  | kebab-case              | `article-card.tsx`             |
+| React components   | PascalCase              | `ArticleCard`                  |
+| Functions/vars     | camelCase               | `getArticleById`               |
+| Types/interfaces   | PascalCase, no `I`-prefix | `ArticleWithTags`            |
+| Prisma models      | PascalCase              | `Article`, `Revision`          |
+| Env vars           | SCREAMING_SNAKE_CASE    | `DATABASE_URL`                 |
+| API route files    | `route.ts` (App Router) | `app/api/articles/route.ts`    |
+
+### File Structure Rules
+
+- One component per file; filename matches the export name.
+- Route handlers live in `app/api/`; no business logic inside — delegate to `lib/`.
+- Database access only through `lib/prisma.ts` singleton — never `new PrismaClient()` elsewhere.
+- Zod schemas defined in `types/` and shared between client validation and server parsing.
+- No `any` — use `unknown` and narrow explicitly.
+- Prefer `async`/`await` over `.then()` chains.
+
+### Tailwind CSS
+
+- Utility classes only — no custom CSS files except `globals.css` for CSS variables.
+- Use `cn()` (clsx + tailwind-merge) for conditional class merging.
+- Component variants via `cva` (class-variance-authority), not inline ternaries.
+
+---
+
+## Testing Strategy
+
+### Unit Tests (Jest)
+
+- Pure functions in `lib/` — search helpers, diff utilities, auth token logic.
+- Run with: `npm test`
+
+### Integration Tests (Jest + Prisma test DB)
+
+- API route handlers tested against a real PostgreSQL test database (not mocked).
+- Each test suite resets relevant tables in `beforeEach`.
+- Test database URL set via `DATABASE_URL` in `.env.test`.
+
+### Component Tests (React Testing Library)
+
+- User-facing behavior only — no snapshot tests, no implementation details.
+- Prefer `getByRole` and `getByLabelText` over `getByTestId`.
+
+### E2E Tests (Playwright)
+
+- Cover the golden paths: login → create article → tag it → search for it → view revision.
+- Live in `e2e/` directory; run with `npm run test:e2e`.
+
+### What is NOT tested
+
+- Prisma-generated query internals.
+- Third-party library behavior.
+- Styling / visual regression.
+
+---
+
+## Scope Boundaries
+
+### What TeamWiki IS
+
+- Internal team knowledge base with Markdown articles.
+- Tag-based organization and full-text search.
+- Role-based access: ADMIN, EDITOR, VIEWER.
+- Per-article revision history with diffing.
+- Local document import via Filesystem MCP.
+
+### What TeamWiki is NOT
+
+- **Not a public wiki** — no anonymous access, no public sharing links.
+- **Not a real-time collaborative editor** — no operational transforms, no live cursors (use Notion/Confluence for that).
+- **Not a file storage system** — no binary uploads, image hosting, or attachment management.
+- **Not a CMS** — no publishing workflows, scheduled posts, or content pipelines.
+- **Not a notification system** — no email/Slack alerts on article changes.
+- **Not multi-tenant** — single workspace per deployment; no org/team isolation layer.
