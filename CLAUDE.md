@@ -58,6 +58,7 @@ Full-text search is backed by a PostgreSQL `tsvector` column on `Article` with a
 | PUT    | /api/articles/:id             | Update article (EDITOR+)       |
 | DELETE | /api/articles/:id             | Delete article (ADMIN only)    |
 | GET    | /api/articles/:id/revisions   | List revision history          |
+| POST   | /api/articles/bulk            | Bulk import (EDITOR+, max 50)  |
 | GET    | /api/tags                     | List all tags                  |
 | POST   | /api/tags                     | Create tag (EDITOR+)           |
 | DELETE | /api/tags/:id                 | Delete tag (ADMIN only)        |
@@ -125,6 +126,46 @@ Full-text search is backed by a PostgreSQL `tsvector` column on `Article` with a
 - Prisma-generated query internals.
 - Third-party library behavior.
 - Styling / visual regression.
+
+---
+
+## Security
+
+| Concern | Implementation |
+|---|---|
+| Authentication | JWT via `jose` (HS256), 7-day expiry, signed with `JWT_SECRET` |
+| Token storage | `localStorage` on the client (internal tool; XSS mitigated by Markdown sanitization) |
+| Password hashing | `bcryptjs` cost factor 12 — `passwordHash` excluded from all user-returning queries |
+| Authorization | `requireAuth(req, minRole?)` in every protected route handler |
+| Ownership check | EDITORs can only edit their own articles; ADMINs can edit any |
+| Input validation | Zod schemas (`types/`) parsed at the route boundary before any DB call |
+| XSS (Markdown) | `rehype-sanitize` with strict allowlist at render time; raw Markdown stored |
+| SQL injection | Prisma parameterized queries; `$queryRaw` only via tagged template literals |
+| CORS | Exact origin from `ALLOWED_ORIGIN` env var; never `*` |
+| Rate limiting | In-memory sliding window: 10 req/15min on auth, 300 req/min on other API. Single-process only — replace with Redis before horizontal scaling |
+
+### Required environment variables
+
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | PostgreSQL connection string (dev / prod) |
+| `JWT_SECRET` | 256-bit secret for signing JWTs (`openssl rand -base64 32`) |
+| `ALLOWED_ORIGIN` | Origin allowed in CORS responses; defaults to `http://localhost:3000` |
+
+`.env.test` overrides `DATABASE_URL` to point at the `teamwiki_test` database.
+
+---
+
+## CI/CD
+
+GitHub Actions pipeline (`.github/workflows/ci.yml`) runs on every push and PR:
+
+1. **Test** — apply migrations to a Postgres service container, run unit + integration + component tests, upload coverage report (target ≥ 80%)
+2. **Build** — `next build`; fail on TS or ESLint errors
+3. **Security** — `npm audit --audit-level=high`
+4. **Deploy** — only on push to `main`
+
+Branch protection: a PR with failing tests or `npm audit` high/critical CVEs cannot be merged.
 
 ---
 

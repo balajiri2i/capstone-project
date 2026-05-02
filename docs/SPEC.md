@@ -448,7 +448,7 @@ components/ui/
   spinner.tsx   — loading indicator
 ```
 
-**Component count:** 24 distinct components (6 ui/ primitives, 18 wiki/page-level).
+**Component count:** 25 distinct components (6 ui/ primitives, 19 wiki/page-level).
 
 ---
 
@@ -515,6 +515,94 @@ Developer's machine
   }
 }
 ```
+
+---
+
+### 2.7 Testing Strategy
+
+Four-layer test pyramid. Tests live alongside their layer; the CI pipeline runs all layers.
+
+#### Unit (Jest, `node` env) — `__tests__/unit/`
+
+Pure functions in `lib/`. No I/O.
+
+| File | What to test |
+|---|---|
+| `diff.test.ts` | identical strings → empty diff; known change → correct +/- lines |
+| `auth.test.ts` | `hashPassword` ≠ plaintext; `verifyPassword` true/false; token round-trip; expired token throws; tampered token throws |
+| `search.test.ts` | correct `to_tsquery` builder for single word, phrase, multiple words |
+
+#### Integration (Jest, `node` env, real Postgres) — `__tests__/integration/`
+
+API route handlers tested against a real `teamwiki_test` database. **No mocks.** Each test resets relevant tables in `beforeEach` (delete in FK reverse order: revisions → articles → tags → users).
+
+| File | Scenarios |
+|---|---|
+| `auth.test.ts` | register success; duplicate email 409; login success; wrong password 401 |
+| `articles.test.ts` | full CRUD cycle; VIEWER cannot POST/PUT/DELETE (403); EDITOR cannot edit another's article (403); ADMIN can; cursor pagination works |
+| `articles-search.test.ts` | article with unique sentinel word returned by `?q=`; unrelated article excluded; results ranked by `ts_rank` |
+| `revisions.test.ts` | PUT creates new revision; GET returns desc; first revision has `diff = ""`; subsequent revisions have non-empty unified diff |
+| `tags.test.ts` | create; list; delete; idempotent create (case-insensitive `findOrCreate`); cascade removal from articles on tag delete |
+| `bulk-import.test.ts` | 50-article batch succeeds; partial failure reported per index; new tag names created; VIEWER returns 403 |
+
+JWT auth helper (`__tests__/helpers/auth.ts`):
+```typescript
+async function createUserAndLogin(role: Role): Promise<string>
+// Creates user via Prisma directly, sets role, calls /api/auth/login, returns JWT
+```
+
+#### Component (Jest, `jsdom` env, RTL) — `__tests__/component/`
+
+User-facing behavior only. Use `getByRole` / `getByLabelText`. No snapshot tests, no Tailwind class assertions.
+
+| Component | What to test |
+|---|---|
+| `LoginForm` | submits correct payload; shows error on 401; button disabled while loading |
+| `ArticleEditor` | title + content fields present; submit calls `onSubmit` with form data |
+| `SearchBar` | typing updates URL `?q=` after debounce |
+| `TagSelector` | selecting adds tag id; deselecting removes |
+| `RevisionDiff` | renders `+` lines with green; `-` lines with red; expand/collapse toggle works |
+
+#### E2E (Playwright) — `e2e/`
+
+Single golden-path spec (`e2e/wiki.spec.ts`):
+
+```
+register → bump role to EDITOR via Prisma → create article (with sentinel word)
+  → search ?q=sentinel → assert hit → edit content → revisions page
+  → assert 2 revisions → expand diff → assert changed text visible
+```
+
+#### Coverage Configuration
+
+Jest enforced via `jest.config.ts`:
+
+```typescript
+coverageThreshold: {
+  global: {
+    statements: 80,
+    branches: 80,
+    functions: 80,
+    lines: 80,
+  }
+},
+collectCoverageFrom: [
+  'lib/**/*.ts',
+  'app/api/**/*.ts',
+  '!**/node_modules/**',
+  '!**/*.d.ts',
+  '!lib/prisma.ts',          // singleton wrapper, no logic to cover
+],
+```
+
+Run with `npm test -- --coverage`. CI fails if any threshold is missed.
+
+#### What is NOT tested
+
+- Prisma-generated query internals
+- Third-party library behavior (`react-markdown`, `@uiw/react-md-editor`)
+- Styling / visual regression / Tailwind class output
+- Markdown rendering itself (sanitization is verified via the `<script>` E2E assertion)
 
 ---
 
@@ -698,7 +786,8 @@ The project is complete when all of the following are true:
 ### 5.2 Test Coverage
 
 - [ ] `npm test` passes with zero failures
-- [ ] Jest coverage report shows ≥ 80% line coverage across `lib/` and `app/api/`
+- [ ] `npm test -- --coverage` reports ≥ 80% statements, branches, functions, and lines across `lib/**` and `app/api/**` (enforced via `jest.config.ts` `coverageThreshold`)
+- [ ] Excluded paths: `lib/prisma.ts` (singleton wrapper), `node_modules/`, `*.d.ts`
 - [ ] All component tests pass in jsdom environment
 - [ ] Playwright E2E golden path test passes against a running dev server (`npm run dev`)
 
