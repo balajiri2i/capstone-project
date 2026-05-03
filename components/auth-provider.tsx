@@ -13,7 +13,7 @@ type AuthState = {
 type AuthContextValue = AuthState & {
   login: (email: string, password: string) => Promise<void>
   register: (email: string, password: string) => Promise<void>
-  logout: () => void
+  logout: () => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
@@ -89,7 +89,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [persist, router],
   )
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' })
+    } catch {
+      // best-effort cookie clear; localStorage cleanup still happens
+    }
     clearToken()
     if (typeof window !== 'undefined') window.localStorage.removeItem(USER_KEY)
     setState({ user: null, token: null, isLoading: false })

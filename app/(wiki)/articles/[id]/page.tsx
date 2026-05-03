@@ -1,47 +1,38 @@
-'use client'
-
-import { useEffect, useState, use } from 'react'
+import { redirect, notFound } from 'next/navigation'
 import { ArticleHeader } from '@/components/wiki/article-header'
 import { MarkdownRenderer } from '@/components/wiki/markdown-renderer'
 import { ArticleActions } from '@/components/wiki/article-actions'
-import { Spinner } from '@/components/ui/spinner'
-import { Alert } from '@/components/ui/alert'
-import { api, type Article } from '@/lib/api-client'
+import { getServerSession } from '@/lib/server-session'
+import { getArticleById } from '@/lib/articles'
+import { NotFoundError } from '@/lib/api-errors'
+import type { Article } from '@/lib/api-client'
 
-export default function ArticleDetailPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = use(params)
-  const [article, setArticle] = useState<Article | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
+export default async function ArticleDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>
+}) {
+  const session = await getServerSession()
+  if (!session) redirect('/login')
 
-  useEffect(() => {
-    let cancelled = false
-    api
-      .getArticle(id)
-      .then((a) => {
-        if (!cancelled) setArticle(a)
-      })
-      .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load article')
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [id])
-
-  if (isLoading) {
-    return (
-      <div className="flex justify-center py-12">
-        <Spinner size="lg" />
-      </div>
-    )
+  const { id } = await params
+  let raw
+  try {
+    raw = await getArticleById(id)
+  } catch (err) {
+    if (err instanceof NotFoundError) notFound()
+    throw err
   }
 
-  if (error || !article) {
-    return <Alert variant="error">{error ?? 'Article not found'}</Alert>
+  const article: Article = {
+    id: raw.id,
+    title: raw.title,
+    content: raw.content,
+    authorId: raw.authorId,
+    author: raw.author,
+    tags: raw.tags.map((t) => ({ id: t.id, name: t.name })),
+    createdAt: raw.createdAt.toISOString(),
+    updatedAt: raw.updatedAt.toISOString(),
   }
 
   return (
