@@ -218,7 +218,7 @@ async function main() {
           where: { id: existing.id },
           data: {
             content: seed.content,
-            tags: { set: seed.tagNames.map((n) => ({ id: tagByName[n].id })) },
+            tags: { set: seed.tagNames.map((n) => ({ id: tagByName[n]!.id })) },
           },
         })
       : await prisma.article.create({
@@ -226,7 +226,7 @@ async function main() {
             title: seed.title,
             content: seed.content,
             authorId: seed.authorId,
-            tags: { connect: seed.tagNames.map((n) => ({ id: tagByName[n].id })) },
+            tags: { connect: seed.tagNames.map((n) => ({ id: tagByName[n]!.id })) },
           },
         })
 
