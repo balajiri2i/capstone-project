@@ -156,6 +156,64 @@ Full-text search is backed by a PostgreSQL `tsvector` column on `Article` with a
 
 ---
 
+## Local Document Import (MCP)
+
+TeamWiki supports bulk import of local Markdown files via the Filesystem MCP server. This allows an operator with Claude Code access to migrate an existing docs directory into TeamWiki in a single session.
+
+### How it works
+
+Claude acts as the orchestrator:
+1. Reads `.md` files from a local directory via the `filesystem.read_file` MCP tool
+2. Parses YAML frontmatter for `title` and `tags` fields; falls back to filename-as-title if absent
+3. Calls `POST /api/articles/bulk` with an EDITOR+ JWT to create articles and tags in one batch
+
+The `POST /api/articles/bulk` endpoint (max 50 items per request) accepts tag names directly and creates any missing tags automatically. Partial success is allowed — the response reports per-item failures without aborting the batch.
+
+### Prerequisites
+
+- Dev (or prod) server running: `npm run dev`
+- A valid EDITOR+ JWT — obtain by logging in: `POST /api/auth/login`
+- Claude Code open in this repository (`.mcp.json` is auto-detected)
+
+### MCP configuration (`.mcp.json`)
+
+The `.mcp.json` at the project root configures the Filesystem MCP server scoped to `./docs/sample-import`. To import from a different directory, change the path argument — never use `/` or a parent directory:
+
+```json
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "./docs/your-docs"]
+    }
+  }
+}
+```
+
+### Import prompt (paste into Claude Code)
+
+```
+Read all .md files in the docs/sample-import directory. For each file:
+1. Parse YAML frontmatter for `title` and `tags`; if absent, derive the title from the filename
+2. Collect the files into a batch of up to 50 articles
+
+Then call POST http://localhost:3000/api/articles/bulk with:
+- Header: Authorization: Bearer <YOUR_EDITOR_JWT>
+- Body: { "articles": [ { "title": ..., "content": ..., "tagNames": [...] }, ... ] }
+
+Report how many articles were imported and any failures.
+```
+
+### Sample docs
+
+`docs/sample-import/` contains four example documents ready to import:
+- `deployment-guide.md` — tags: infrastructure, runbook
+- `api-conventions.md` — tags: onboarding, security
+- `incident-runbook.md` — tags: postmortem, runbook
+- `onboarding-checklist.md` — no frontmatter (title from filename)
+
+---
+
 ## CI/CD
 
 GitHub Actions pipeline (`.github/workflows/ci.yml`) runs on every push and PR:

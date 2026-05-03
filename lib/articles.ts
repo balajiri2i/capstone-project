@@ -88,6 +88,7 @@ export async function createArticle(input: {
   tagIds?: string[]
   authorId: string
 }) {
+  if (!input.title.trim()) throw new Error('Title is required')
   const article = await prisma.article.create({
     data: {
       title: input.title,
