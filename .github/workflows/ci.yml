@@ -10,6 +10,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
 jobs:
   # ─── Stage 1: Test ───────────────────────────────────────────────────────────
   test:
@@ -40,6 +43,16 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Validate required secrets
+        run: |
+          if [ -z "$JWT_SECRET" ]; then
+            echo "ERROR: JWT_SECRET secret is not set."
+            echo "Go to: Settings → Secrets → Actions → New repository secret"
+            echo "Name: JWT_SECRET, Value: $(openssl rand -base64 32)"
+            exit 1
+          fi
+          echo "JWT_SECRET is set."
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
