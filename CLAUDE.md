@@ -11,25 +11,73 @@ TeamWiki is an internal knowledge-management platform for teams. It provides col
 ```
 teamwiki/
 ├── app/                        # Next.js 15 App Router
-│   ├── (auth)/                 # Auth route group (login, register)
-│   ├── (wiki)/                 # Wiki route group (articles, tags, search)
-│   ├── api/                    # Route handlers
-│   │   ├── articles/
-│   │   ├── tags/
-│   │   └── auth/
-│   └── layout.tsx
-├── components/                 # Shared UI components
-│   ├── ui/                     # Primitives (Button, Input, Badge…)
-│   └── wiki/                   # Domain components (ArticleCard, RevisionDiff…)
-├── lib/                        # Shared utilities and singletons
-│   ├── prisma.ts               # Prisma client singleton
-│   ├── auth.ts                 # Auth helpers / session logic
-│   └── search.ts               # Full-text search helpers
+│   ├── (auth)/                 # Login, Register pages
+│   ├── (wiki)/                 # Article pages (AuthGate-protected)
+│   ├── api/                    # REST route handlers (thin — delegate to lib/)
+│   │   ├── articles/           # GET/POST + [id] + [id]/revisions + bulk
+│   │   ├── tags/               # GET/POST + [id]
+│   │   └── auth/               # register, login, logout
+│   ├── layout.tsx              # AuthProvider + NavBar wrapper
+│   ├── loading.tsx             # Global loading state
+│   └── error.tsx               # Global error boundary
+├── components/
+│   ├── auth-provider.tsx       # React Context (JWT + cookie session)
+│   ├── auth-gate.tsx           # Client redirect to /login if unauthenticated
+│   ├── ui/                     # Button, Input, Badge, Card, Modal, Spinner, Alert
+│   └── wiki/                   # ArticleCard, ArticleEditor, RevisionDiff, NavBar…
+├── lib/                        # Business logic — no framework dependencies
+│   ├── prisma.ts               # Singleton PrismaClient (globalThis cache for HMR)
+│   ├── auth.ts                 # hashPassword, signToken, verifyToken, requireAuth
+│   ├── articles.ts             # createArticle, updateArticle, listArticles, bulkImport
+│   ├── revisions.ts            # createRevision, listRevisions
+│   ├── tags.ts                 # createOrGetTag, listTags, deleteTag
+│   ├── search.ts               # fullTextSearch via $queryRaw + tsvector
+│   ├── diff.ts                 # createRevisionDiff (unified diff strings)
+│   ├── rate-limit.ts           # in-memory sliding window
+│   ├── server-session.ts       # getServerSession (reads cookie via next/headers)
+│   ├── session-cookie.ts       # attachSessionCookie, attachClearSessionCookie
+│   ├── api-client.ts           # Client-side fetch wrapper (Bearer token from localStorage)
+│   ├── api-errors.ts           # handleApiError, NotFoundError, ConflictError
+│   └── cn.ts                   # clsx + tailwind-merge
+├── types/                      # Zod schemas — shared by route handlers AND client forms
+│   ├── auth.ts                 # RegisterSchema, LoginSchema, JwtPayload
+│   ├── article.ts              # CreateArticleSchema, UpdateArticleSchema, BulkImportSchema…
+│   └── tag.ts                  # CreateTagSchema
+├── middleware.ts               # Edge: JWT verify + 300 req/min rate limit
+├── next.config.ts              # CORS + security headers
 ├── prisma/
-│   ├── schema.prisma           # Data model
-│   └── migrations/
-├── types/                      # Shared TypeScript types / Zod schemas
-└── __tests__/                  # Jest + React Testing Library tests
+│   ├── schema.prisma           # 4 models: User, Article, Tag, Revision
+│   ├── migrations/             # init + add_search_vector (tsvector, GIN, trigger)
+│   └── seed.ts                 # 3 users, 5 tags, 8 articles, 10 revisions
+├── __tests__/
+│   ├── unit/                   # Pure lib/ tests — no DB
+│   ├── integration/            # Real teamwiki_test Postgres — no mocks
+│   └── helpers/                # auth.ts, db.ts, request.ts
+├── docs/                       # API.md, SPEC.md, SECURITY-AUDIT.md, sample-import/
+├── prompts/                    # CRISP layer prompts (layer-1 through layer-5)
+└── .claude/commands/           # Claude Code slash commands
+```
+
+### Request lifecycle
+
+```
+HTTP Request
+  │
+  ▼
+middleware.ts  (Edge)
+  ├─ Rate limit check (300/min per IP)
+  ├─ JWT verification (Authorization header or teamwiki_session cookie)
+  └─ Cookie → Authorization header injection (for route handlers)
+  │
+  ▼
+app/api/**/.../route.ts  (Node.js)
+  ├─ requireAuth(req, minRole?)   ← role/ownership decisions stay here
+  ├─ ZodSchema.parse(body)        ← all input validated before DB
+  └─ lib/**.ts functions          ← all business logic in lib/
+  │
+  ▼
+lib/**.ts  (pure TypeScript, no Next.js imports)
+  └─ prisma.***()                 ← all DB access via Prisma singleton
 ```
 
 ### Data Model (Prisma / PostgreSQL)
@@ -63,7 +111,28 @@ Full-text search is backed by a PostgreSQL `tsvector` column on `Article` with a
 | POST   | /api/tags                     | Create tag (EDITOR+)           |
 | DELETE | /api/tags/:id                 | Delete tag (ADMIN only)        |
 | POST   | /api/auth/register            | Register                       |
-| POST   | /api/auth/login               | Login (returns JWT)            |
+| POST   | /api/auth/login               | Login (returns JWT + cookie)   |
+| POST   | /api/auth/logout              | Clear session cookie           |
+
+---
+
+## Architectural Decisions
+
+Key choices made during implementation — understanding these prevents re-litigating them:
+
+| Decision | Choice | Why |
+|---|---|---|
+| JWT library | `jose` (not `jsonwebtoken`) | Edge Runtime compatible; `jsonwebtoken` uses Node.js crypto and cannot run in `middleware.ts` |
+| Password hashing | `bcryptjs` (not `argon2`) | Pure JS — zero native build dependencies; bcrypt cost 12 sufficient for internal tool |
+| Diff format | Unified diff string | Human-readable in the DB; renderable without decoding; `diff` package is lightweight |
+| Pagination | Cursor-based | O(log n) stable under concurrent writes; offset pagination degrades at large offsets |
+| FTS | PostgreSQL `tsvector` + GIN | No external search service; trigger keeps index in sync; `ts_rank` relevance ordering |
+| Token storage | `localStorage` + HttpOnly cookie | Internal tool; XSS mitigated by `rehype-sanitize`; cookie added in Layer 4 for SSR |
+| No refresh tokens | 7-day JWT | Avoids revocation store; re-login on expiry is acceptable for internal tool |
+| Rate limiting | In-memory `Map` | Zero infrastructure; single-process; replace with Redis before horizontal scaling |
+| Server Actions | Not used | All mutations go through REST endpoints; keeps auth path consistent (one `requireAuth`) |
+| Test DB | Real Postgres (no mocks) | Mocked Prisma misses SQL-level constraints, FTS, and trigger behaviour |
+| CORS | `ALLOWED_ORIGIN` env var | Explicit allowlist; never wildcard `*` |
 
 ---
 
