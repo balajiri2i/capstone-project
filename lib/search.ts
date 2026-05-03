@@ -1,11 +1,14 @@
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 
+const MAX_SEARCH_TOKENS = 10
+
 function buildTsQuery(q: string): string {
   const tokens = q
     .split(/\s+/)
     .map((t) => t.replace(/[^a-zA-Z0-9]/g, ''))
     .filter((t) => t.length > 0)
+    .slice(0, MAX_SEARCH_TOKENS)
   if (tokens.length === 0) return ''
   return tokens.map((t) => `${t}:*`).join(' & ')
 }
@@ -47,4 +50,4 @@ export async function searchArticleIds(
   }
 }
 
-export const __test = { buildTsQuery }
+export const _testOnly = { buildTsQuery }

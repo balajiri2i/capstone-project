@@ -11,10 +11,12 @@ export async function POST(req: Request) {
     const ip = getRequestIp(req)
     const limit = checkRateLimit(`login:${ip}`, { limit: 10, windowMs: 15 * 60 * 1000 })
     if (!limit.allowed) {
-      return errorResponse(429, {
+      const res = errorResponse(429, {
         error: 'RATE_LIMITED',
         message: 'Too many login attempts. Try again later.',
       })
+      res.headers.set('Retry-After', String(limit.retryAfterSeconds))
+      return res
     }
     const body = LoginSchema.parse(await req.json())
     const user = await prisma.user.findUnique({

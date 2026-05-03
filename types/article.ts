@@ -1,15 +1,17 @@
 import { z } from 'zod'
 
+const MAX_CONTENT_LENGTH = 100_000
+
 export const CreateArticleSchema = z.object({
   title: z.string().trim().min(1).max(255),
-  content: z.string().min(1),
+  content: z.string().min(1).max(MAX_CONTENT_LENGTH),
   tagIds: z.array(z.string()).optional(),
 })
 
 export const UpdateArticleSchema = z
   .object({
     title: z.string().trim().min(1).max(255).optional(),
-    content: z.string().min(1).optional(),
+    content: z.string().min(1).max(MAX_CONTENT_LENGTH).optional(),
     tagIds: z.array(z.string()).optional(),
   })
   .refine((d) => Object.keys(d).length > 0, {
